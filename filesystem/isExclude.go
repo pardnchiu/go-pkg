@@ -21,7 +21,7 @@ func IsExcluded(workDir, absPath string) bool {
 	workDir = utils.AbsPath("", workDir)
 	absPath = utils.AbsPath(workDir, absPath)
 
-	rel, err := filepath.Rel(workDir, absPath)
+	rel, err := filepath.Rel(foldName(workDir), foldName(absPath))
 	if err != nil {
 		return false
 	}
@@ -31,13 +31,14 @@ func IsExcluded(workDir, absPath string) bool {
 
 	excluded := false
 	for _, ex := range loadExcludes(workDir) {
-		match, err := filepath.Match(ex.file, filepath.Base(rel))
+		file := foldName(ex.file)
+		match, err := filepath.Match(file, filepath.Base(rel))
 		if err != nil {
 			continue
 		}
 		if !match {
-			match = strings.HasPrefix(rel, ex.file+"/") ||
-				strings.Contains(rel, "/"+ex.file+"/")
+			match = strings.HasPrefix(rel, file+"/") ||
+				strings.Contains(rel, "/"+file+"/")
 		}
 		if match {
 			excluded = !ex.negate

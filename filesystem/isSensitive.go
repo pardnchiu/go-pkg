@@ -4,8 +4,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+
+	"golang.org/x/text/cases"
 )
 
 type SensitiveDic struct {
@@ -32,26 +35,44 @@ func IsSensitive(path string, extra ...SensitiveDic) bool {
 		return false
 	}
 
+	paths := []string{path}
+	if runtime.GOOS == "darwin" && filepath.IsAbs(path) {
+		if real, err := RealPath(path); err == nil && real != path {
+			paths = append(paths, real)
+		}
+	}
+
 	for _, list := range append([]SensitiveDic{sensitiveDic}, extra...) {
-		if list.match(path) {
+		if slices.ContainsFunc(paths, list.match) {
 			return true
 		}
 	}
 	return false
 }
 
+func foldName(name string) string {
+	if runtime.GOOS != "darwin" {
+		return name
+	}
+	return cases.Fold().String(name)
+}
+
 func (l SensitiveDic) match(path string) bool {
+	path = foldName(path)
+	same := func(name string) func(string) bool {
+		return func(one string) bool { return foldName(one) == name }
+	}
 	for segment := range strings.SplitSeq(path, string(filepath.Separator)) {
-		if slices.Contains(l.Dirs, segment) {
+		if slices.ContainsFunc(l.Dirs, same(segment)) {
 			return true
 		}
 	}
 
 	base := filepath.Base(path)
-	if slices.Contains(l.Files, base) {
+	if slices.ContainsFunc(l.Files, same(base)) {
 		return true
 	}
-	if slices.ContainsFunc(l.Prefixes, func(p string) bool { return strings.HasPrefix(base, p) }) {
+	if slices.ContainsFunc(l.Prefixes, func(p string) bool { return strings.HasPrefix(base, foldName(p)) }) {
 		return true
 	}
 	return slices.Contains(l.Extensions, strings.ToLower(filepath.Ext(base)))

@@ -22,7 +22,7 @@ func RealPath(path string) (string, error) {
 
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil {
-		return resolved, nil
+		return realName(resolved), nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("filepath.EvalSymlinks: %w", err)
@@ -36,7 +36,7 @@ func RealPath(path string) (string, error) {
 		}
 		realAncestor, parentErr := filepath.EvalSymlinks(dir)
 		if parentErr == nil {
-			parts := append([]string{realAncestor}, suffix...)
+			parts := append([]string{realName(realAncestor)}, suffix...)
 			return filepath.Join(parts...), nil
 		}
 		if !errors.Is(parentErr, os.ErrNotExist) {
@@ -98,6 +98,9 @@ func AbsPath(root, path string, opt AbsPathOption) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("os.UserHomeDir: %w", err)
 		}
+		if real, err := RealPath(home); err == nil {
+			home = real
+		}
 		homePrefix := home + string(filepath.Separator)
 		inHome := resolved == home || strings.HasPrefix(resolved, homePrefix)
 		if !inHome && !underPerUserTempRoot(resolved) && !underWSLWindowsUserRoot(resolved) {
@@ -109,8 +112,15 @@ func AbsPath(root, path string, opt AbsPathOption) (string, error) {
 		return "", fmt.Errorf("access denied: %s", path)
 	}
 
-	if opt.NeedExclude && IsExcluded(root, resolved) {
-		return "", fmt.Errorf("path is excluded: %s", path)
+	if opt.NeedExclude {
+		if root != "" {
+			if real, err := RealPath(root); err == nil {
+				root = real
+			}
+		}
+		if IsExcluded(root, resolved) {
+			return "", fmt.Errorf("path is excluded: %s", path)
+		}
 	}
 
 	return resolved, nil

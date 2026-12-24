@@ -24,7 +24,7 @@ var resolvedReadablePaths = sync.OnceValue(func() []string {
 	list := make([]string, 0, len(ReadablePaths)*2)
 	for _, path := range ReadablePaths {
 		list = append(list, path)
-		if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path && resolved != string(filepath.Separator) {
+		if resolved, err := RealPath(path); err == nil && resolved != path && resolved != string(filepath.Separator) {
 			list = append(list, resolved)
 		}
 	}
