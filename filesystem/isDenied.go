@@ -15,27 +15,28 @@ func IsDenied(path string) bool {
 	if err != nil {
 		return true
 	}
-	clean := filepath.Clean(resolved)
+	clean := foldName(filepath.Clean(resolved))
 	base := filepath.Base(clean)
 
 	for _, dir := range deniedMap.Dirs {
+		dir = foldName(dir)
 		if strings.Contains(clean, "/"+dir+"/") || strings.Contains(clean, "/"+dir) {
 			return true
 		}
 	}
 	for _, f := range deniedMap.Files {
-		if strings.Contains(clean, f) {
+		if strings.Contains(clean, foldName(f)) {
 			return true
 		}
 	}
 	for _, prefix := range deniedMap.Prefixes {
 		// .example variants are exempt (e.g. .env.example allowed, .env.prod denied)
-		if strings.HasPrefix(base, prefix) && !strings.Contains(base, ".example") {
+		if strings.HasPrefix(base, foldName(prefix)) && !strings.Contains(base, ".example") {
 			return true
 		}
 	}
 	for _, ext := range deniedMap.Extensions {
-		if strings.HasSuffix(base, ext) {
+		if strings.HasSuffix(base, foldName(ext)) {
 			return true
 		}
 	}
