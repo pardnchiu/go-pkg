@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/pardnchiu/go-pkg/filesystem"
+	"github.com/pardnchiu/go-pkg/utils/msg"
 )
 
 // * if is nil, then install bubblewrap first
@@ -57,17 +58,37 @@ func checkBinary(name string) bool {
 	return err == nil
 }
 
+const apparmorFix = "; allow bwrap in AppArmor, run once in a terminal: echo 'profile bwrap %s flags=(unconfined) { userns, }' | sudo tee /etc/apparmor.d/bwrap && sudo apparmor_parser -r /etc/apparmor.d/bwrap"
+
+var baseFlags = []string{
+	"--tmpfs", "/tmp",
+	"--dev", "/dev",
+	"--proc", "/proc",
+	"--new-session",
+	"--die-with-parent",
+}
+
 var (
-	bwrapOnce    sync.Once
-	isAvailable  bool
-	unshareFlags []string
+	bwrapMu            sync.Mutex
+	isAvailable        bool
+	unshareFlags       []string
+	usernsRestrictPath = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
 )
 
-func checkBwrap() {
-	if exec.Command("bwrap", "--ro-bind", "/", "/", "--", "/bin/true").Run() != nil {
-		return
+func checkBwrap() error {
+	bwrapMu.Lock()
+	defer bwrapMu.Unlock()
+	if isAvailable {
+		return nil
 	}
-	isAvailable = true
+
+	path, err := exec.LookPath("bwrap")
+	if err != nil {
+		return msg.New(msg.Unavailable, "sandbox", "bwrap not found; install bubblewrap")
+	}
+	if err := probeBwrap(path); err != nil {
+		return err
+	}
 
 	candidates := []string{
 		"--unshare-user",
@@ -76,6 +97,7 @@ func checkBwrap() {
 		"--unshare-uts",
 		"--unshare-cgroup",
 	}
+	unshareFlags = nil
 	for _, flag := range candidates {
 		cmd := exec.Command("bwrap", "--ro-bind", "/", "/", flag, "--", "/bin/true")
 		if cmd.Run() == nil {
@@ -85,6 +107,27 @@ func checkBwrap() {
 				slog.String("flag", flag))
 		}
 	}
+	if err := probeBwrap(path, slices.Concat(baseFlags, unshareFlags)...); err != nil {
+		return err
+	}
+	isAvailable = true
+	return nil
+}
+
+func probeBwrap(path string, flags ...string) error {
+	args := slices.Concat([]string{"--ro-bind", "/", "/"}, flags, []string{"--", "/bin/true"})
+	out, err := exec.Command(path, args...).CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	reason := strings.TrimSpace(string(out))
+	if reason == "" {
+		reason = "bwrap: " + err.Error()
+	}
+	if raw, err := os.ReadFile(usernsRestrictPath); err == nil && strings.TrimSpace(string(raw)) == "1" {
+		reason += fmt.Sprintf(apparmorFix, path)
+	}
+	return msg.New(msg.Unavailable, "sandbox", "%s", reason)
 }
 
 func buildBwrapArgs(homeDir, workDir string, opt *Option) []string {
@@ -112,13 +155,7 @@ func buildBwrapArgs(homeDir, workDir string, opt *Option) []string {
 		)
 	}
 
-	args = append(args,
-		"--tmpfs", "/tmp",
-		"--dev", "/dev",
-		"--proc", "/proc",
-		"--new-session",
-		"--die-with-parent",
-	)
+	args = append(args, baseFlags...)
 
 	if opt.Network == NetworkDeny {
 		args = append(args, "--unshare-net")
@@ -219,17 +256,8 @@ func wrap(ctx context.Context, binary string, args []string, workDir string, opt
 		return nil, err
 	}
 
-	bwrapOnce.Do(func() {
-		checkBwrap()
-		if !isAvailable {
-			slog.Warn("bwrap unavailable")
-		}
-	})
-
-	if !isAvailable {
-		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Dir = absWorkDir
-		return cmd, nil
+	if err := checkBwrap(); err != nil {
+		return nil, err
 	}
 
 	bwrapArgs := buildBwrapArgs(homeDir, absWorkDir, opt)
